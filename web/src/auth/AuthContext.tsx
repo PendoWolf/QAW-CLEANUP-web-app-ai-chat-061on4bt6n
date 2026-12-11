@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { authApi, type Account, type User } from "../api/auth";
 import { clearSession, readSession, saveSession } from "./session";
 
@@ -16,6 +16,27 @@ const AuthContext = createContext<AuthState | null>(null);
 /** Holds the signed-in user and their account (company), and signs in and out against the Tripwise API. */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState(readSession);
+  const user = session?.user ?? null;
+  const account = session?.account ?? null;
+
+  // Identify the signed-in user to Pendo after sign-in, on reload, and when they edit their profile.
+  useEffect(() => {
+    if (!user || !account) return;
+    pendo.identify({
+      visitor: {
+        id: user.id,
+        email: user.email,
+        full_name: user.name,
+        role: user.role,
+        accountId: user.accountId,
+      },
+      account: {
+        id: account.id,
+        name: account.name,
+        plan: account.plan,
+      },
+    });
+  }, [user, account]);
 
   const signIn = useCallback(async (email: string, password: string) => {
     const signedIn = await authApi.signIn(email, password);
@@ -29,6 +50,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       clearSession();
       setSession(null);
+      // Start a fresh anonymous Pendo visitor, so the next user isn't tracked as this one.
+      pendo.clearSession();
     }
   }, []);
 
@@ -43,13 +66,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<AuthState>(
     () => ({
-      user: session?.user ?? null,
-      account: session?.account ?? null,
+      user,
+      account,
       signIn,
       signOut,
       updateUser,
     }),
-    [session, signIn, signOut, updateUser],
+    [user, account, signIn, signOut, updateUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
